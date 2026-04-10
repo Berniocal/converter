@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="cs">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>UG ⇆ ChordPro převodník</title>
+<style>
+  :root{
+    --bg:#0b1323; --panel:#0f172a; --text:#e6eef8; --muted:#9fb0c7; --accent:#60a5fa; --ok:#22c55e; --warn:#f59e0b;
+    --r:14px; --gap:12px; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  }
+  html,body{height:100%;margin:0;background:linear-gradient(180deg,var(--bg),#0c1430);color:var(--text);font:15px/1.5 system-ui,Segoe UI,Roboto,Arial,sans-serif}
+  .wrap{max-width:1200px;margin:0 auto;padding:18px}
+  h1{font-weight:700;margin:0 0 10px}
+  .bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px}
+  .pill{background:rgba(255,255,255,.06);padding:6px 10px;border-radius:999px;color:var(--muted)}
+  .grid{display:grid;gap:12px;grid-template-columns:1fr}
+  @media(min-width:960px){ .grid{grid-template-columns:1fr 1fr} }
+  .card{background:var(--panel);border:1px solid rgba(255,255,255,.08);border-radius:var(--r);padding:12px;box-shadow:0 6px 14px rgba(0,0,0,.25)}
+  label{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;color:var(--muted);gap:8px}
+  textarea{width:100%;min-height:340px;background:#0a1122;border:1px solid #1b2742;color:var(--text);border-radius:10px;padding:12px;font:14px/1.45 var(--mono);resize:vertical;tab-size:2}
+  .row{display:flex;gap:8px;flex-wrap:wrap}
+  button{appearance:none;border:1px solid #203155;background:#13223f;color:#cfe2ff;border-radius:10px;padding:10px 14px;font-weight:600;cursor:pointer}
+  button:hover{border-color:#35548a;background:#17305e}
+  .accent{background:linear-gradient(180deg,#447eea,#386fe0);border-color:#2b57b8;color:white}
+  .accent:hover{filter:brightness(1.05)}
+  .out{white-space:pre; font:14px/1.45 var(--mono); background:#0a1122;border-radius:10px;padding:12px;border:1px solid #1b2742;min-height:340px}
+  .small{font-size:12px;color:var(--muted)}
+  .hint{color:var(--muted);margin-top:6px}
+  .ok{color:var(--ok)}
+  .warn{color:var(--warn)}
+  input[type="number"]{width:72px;background:#0a1122;color:var(--text);border:1px solid #1b2742;border-radius:8px;padding:6px 8px}
+  .badge{padding:.2em .55em;border-radius:999px;background:#10203a;border:1px solid #2a3f66;color:#9fc1ff;font-size:12px}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>UG ⇆ ChordPro převodník</h1>
+    <div class="bar">
+      <span class="pill">Pravidlo ChordPro: <strong>cokoliv v [hranatých]</strong> je akord.</span>
+      <span class="pill">Detekce UG akordových řádků: funguje i bez textu pod nimi (mezihra).</span>
+      <span class="pill">Podpora „vlastních“ akordů (liberální regex).</span>
+    </div>
+
+    <div class="card" style="margin-bottom:12px">
+      <div class="row" style="align-items:center">
+        <span>Režim:</span>
+        <button class="accent" id="btnAuto">Auto detekce</button>
+        <button id="btnForceCP">Vynutit ChordPro → UG</button>
+        <button id="btnForceUG">Vynutit UG → ChordPro</button>
+        <span class="badge" id="detected">není detekováno</span>
+        <span style="flex:1"></span>
+        <label>Práh akordového řádku (UG) ≥
+          <input type="number" id="thr" min="0.2" max="1" step="0.05" value="0.6">
+        </label>
+        <button id="btnConvert">Převést</button>
+        <button id="btnSwap">Prohodit vstup ⇄ výstup</button>
+        <button id="btnCopy">Kopírovat výstup</button>
+      </div>
+      <div class="hint small">Tip: Vlevo vlož notaci (ChordPro <em>nebo</em> UG). Automaticky rozpoznám formát a převedu.</div>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <label for="inp"><span>Vstup</span></label>
+        <textarea id="inp" placeholder="Vlož ChordPro nebo UG text..."></textarea>
+      </div>
+      <div class="card">
+        <label for="out"><span>Výstup</span></label>
+        <pre id="out" class="out"></pre>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:12px">
+      <div class="small">
+        <strong>Co se považuje za akord?</strong> <br>
+        • ChordPro: cokoliv v hranatých závorkách <code>[ ... ]</code> (včetně vlastních značek).<br>
+        • UG: řádek je akordový, pokud ≥ <em>práh</em> tokenů vypadá jako akord (A–G/H/B s volitelnými <code># b is es</code> a libovolnými příponami: <code>m, maj7, sus4, add9, dim, aug, 7, 9, 11, 13, /E, (no3)</code> atd.).
+        Rozpoznám i <code>N.C.</code>. Řádky akordů mohou stát samostatně (mezihra/solo).
+      </div>
+    </div>
+  </div>
+<script>
+/* ===================== Nástroje pro akordy ===================== */
+
+/** Rozpoznání tokenu akordu (liberální, podporuje i vlastní tvary).
+ * - české/Brit noty: A B H C D E F G (B i H povoleno)
+ * - accidentals: #, b, is, es
+ * - přípony: libovolná kombinace písmen, číslic a znaků +-/()°øΔ
+ * - speciál: N.C. (no chord)
+ * - strictCase: pokud true, akord musí začínat VELKÝM písmenem (UG režim)
+ */
+function isChordToken(tok, strictCase=false){
+  if(!tok) return false;
+  tok = tok.trim();
+  if(!tok) return false;
+  if(tok.toUpperCase()==='N.C.' || tok.toUpperCase()==='N.C') return true;
+
+  // Odstraň trailing interpunkci typu , ; : |
+  tok = tok.replace(/[,:;|]+$/,'');
+
+  // Povolit např. (C) v zarovnání
+  if(/^[(].+[)]$/.test(tok)) tok = tok.slice(1,-1);
+
+  // Podmínka pro UG: musí začínat velkým písmenem
+  if(strictCase && !/^[A-GHB]/.test(tok)) return false;
+
+  // Základ noty: A-G, H, B (povolíme i malé)
+  const base = '(?:[A-Ga-gHhBb])';
+
+  // Accidentaly: #, b, is, es (0–1×)
+  const acc = '(?:#|b|is|es)?';
+
+  // Přípony: velmi liberální
+  const suffix = '[a-zA-Z0-9°øΔ+\\-]*'
+               + '(?:\\([a-zA-Z0-9/+\\-]*\\))?'
+               + '(?:\\/[A-Ga-gHhBb](?:#|b|is|es)?)?';
+
+  const re = new RegExp('^' + base + acc + suffix + '$');
+  return re.test(tok);
+}
+
+/** Zda je řádek akordový podle prahu (např. 0.6) */
+function isChordLine(line, threshold=0.6, strictCase=false){
+  if(!line || !line.trim()) return false;
+  if(/^\s*\{.*\}\s*$/.test(line)) return false;
+
+  const raw = line.replace(/\t/g,'    ');
+  const tokens = raw.split(/\s+/).filter(Boolean);
+  if(tokens.length===0) return false;
+
+  const longLower = tokens.filter(t => /^[a-ž]{4,}$/i.test(t) && t===t.toLowerCase()).length;
+  const chordish = tokens.filter(t => isChordToken(t, strictCase)).length;
+  const ratio = chordish / tokens.length;
+  const structural = /[|─\-\u2500-\u257F]/.test(line) && chordish>0;
+
+  return ratio >= threshold || (structural && chordish>=1);
+}
+
+/* ============== ChordPro → UG (rozplete [Akord] do akordového řádku) ============== */
+function chordProToUG(text){
+  const lines = text.replace(/\r/g,'').split('\n');
+  const out = [];
+  for(let line of lines){
+    if(/^\s*\{.*\}\s*$/.test(line)){
+      out.push(line);
+      continue;
+    }
+
+    let chordLine = '';
+    let lyricLine = '';
+    let i=0;
+    while(i<line.length){
+      if(line[i]==='['){
+        const j = line.indexOf(']', i+1);
+        if(j===-1){
+          lyricLine += line[i++]; continue;
+        }
+        const chord = line.slice(i+1, j).trim();
+        const pos = lyricLine.length;
+        if(chordLine.length < pos) chordLine += ' '.repeat(pos - chordLine.length);
+        chordLine = writeAt(chordLine, pos, chord);
+        i = j+1;
+      }else{
+        lyricLine += line[i++];
+      }
+    }
+
+    const cl = chordLine.replace(/\s+$/,'');
+    const ll = lyricLine;
+
+    if(cl && ll.trim()){
+      out.push(cl); out.push(ll);
+    }else if(cl && !ll.trim()){
+      out.push(cl);
+    }else{
+      out.push(ll);
+    }
+  }
+  return out.join('\n');
+}
+
+function writeAt(base, idx, insert){
+  const a = base.split('');
+  if(a.length < idx) a.push(...Array(idx - a.length).fill(' '));
+  for(let k=0;k<insert.length;k++){
+    const pos = idx+k;
+    a[pos] = insert[k];
+  }
+  return a.join('');
+}
+
+/* ============== UG → ChordPro (spáruje akordový řádek s textem pod ním) ============== */
+function ugToChordPro(text, threshold=0.6){
+  const lines = text.replace(/\r/g,'').split('\n');
+  const out = [];
+  for(let i=0;i<lines.length;i++){
+    const line = lines[i];
+    if(isChordLine(line, threshold, true)){ // strictCase = true
+      const chordLine = lines[i].replace(/\t/g,'    ');
+      const next = (i+1 < lines.length) ? lines[i+1] : '';
+      const hasNextLyric = next && !isChordLine(next, threshold, true) && !/^\s*\{.*\}\s*$/.test(next);
+
+      if(hasNextLyric){
+        const lyric = next;
+        const cp = weaveChordLineIntoLyrics(chordLine, lyric);
+        out.push(cp);
+        i++;
+      }else{
+        const tokens = chordLine.split(/(\s+)/);
+        const parts = [];
+        for(const t of tokens){
+          if(isChordToken(t.trim(), true)){
+            parts.push('['+t.trim()+']');
+          }else if(/\s+/.test(t)){
+            parts.push(' ');
+          }
+        }
+        out.push(parts.join('').trim());
+      }
+    }else{
+      out.push(line);
+    }
+  }
+  return out.join('\n');
+}
+
+function weaveChordLineIntoLyrics(chordLine, lyric){
+  const idx = [];
+  const reTok = /(\S+)/g;
+  let m;
+  while((m = reTok.exec(chordLine))!==null){
+    const token = m[1];
+    const start = m.index;
+    if(isChordToken(token, true)) idx.push({start, chord: token});
+  }
+  let out = lyric;
+  let offset = 0;
+  for(const {start, chord} of idx){
+    const pos = Math.min(start, out.length);
+    out = out.slice(0, pos+offset) + '['+chord+']' + out.slice(pos+offset);
+    offset += chord.length + 2;
+  }
+  return out;
+}
+
+/* ============== Detekce formátu ============== */
+function detectFormat(s, threshold=0.6){
+  if(/\[.+?\]/.test(s)) return 'chordpro';
+  const lines = s.split('\n');
+  const chordish = lines.filter(l => isChordLine(l, threshold, true)).length;
+  if(chordish >= Math.max(1, Math.ceil(lines.length*0.2))) return 'ug';
+  return 'unknown';
+}
+
+/* ============== UI ============== */
+const $ = sel => document.querySelector(sel);
+const inp = $('#inp');
+const out = $('#out');
+const thr = $('#thr');
+const detected = $('#detected');
+
+let forceMode = 'auto';
+
+function runConvert(){
+  const text = inp.value;
+  const threshold = parseFloat(thr.value || '0.6');
+  let fmt = detectFormat(text, threshold);
+  if(forceMode==='cp2ug') fmt = 'chordpro';
+  if(forceMode==='ug2cp') fmt = 'ug';
+
+  let result = '';
+  if(fmt==='chordpro'){
+    detected.textContent = 'Detekováno: ChordPro → UG';
+    detected.className = 'badge ok';
+    result = chordProToUG(text);
+  }else if(fmt==='ug'){
+    detected.textContent = 'Detekováno: UG → ChordPro';
+    detected.className = 'badge ok';
+    result = ugToChordPro(text, threshold);
+  }else{
+    detected.textContent = 'Formát nerozpoznán (zkus vynutit režim)';
+    detected.className = 'badge warn';
+    result = text;
+  }
+  out.textContent = result;
+}
+
+$('#btnConvert').onclick = runConvert;
+$('#btnAuto').onclick = ()=>{ forceMode='auto'; runConvert(); };
+$('#btnForceCP').onclick = ()=>{ forceMode='cp2ug'; runConvert(); };
+$('#btnForceUG').onclick = ()=>{ forceMode='ug2cp'; runConvert(); };
+$('#btnSwap').onclick = ()=>{ const t=out.textContent; out.textContent=''; inp.value=t; runConvert(); };
+$('#btnCopy').onclick = async ()=>{ await navigator.clipboard.writeText(out.textContent||''); };
+
+inp.addEventListener('input', runConvert);
+thr.addEventListener('change', runConvert);
+</script>
+
+</body>
+</html>
