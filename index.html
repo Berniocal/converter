@@ -24,6 +24,8 @@
   button:hover{border-color:#35548a;background:#17305e}
   .accent{background:linear-gradient(180deg,#447eea,#386fe0);border-color:#2b57b8;color:white}
   .accent:hover{filter:brightness(1.05)}
+  .htmlDownload{margin-left:auto;padding:6px 10px;font-size:12px;font-weight:600;color:var(--muted);background:rgba(255,255,255,.04);border-color:rgba(255,255,255,.12)}
+  .htmlDownload:hover{color:var(--text);background:rgba(255,255,255,.08)}
   .out{white-space:pre; font:14px/1.45 var(--mono); background:#0a1122;border-radius:10px;padding:12px;border:1px solid #1b2742;min-height:340px}
   .small{font-size:12px;color:var(--muted)}
   .hint{color:var(--muted);margin-top:6px}
@@ -40,6 +42,8 @@
       <span class="pill">Pravidlo ChordPro: <strong>cokoliv v [hranatých]</strong> je akord.</span>
       <span class="pill">Detekce UG akordových řádků: funguje i bez textu pod nimi (mezihra).</span>
       <span class="pill">Podpora „vlastních“ akordů (liberální regex).</span>
+      <!-- bernio-download-html -->
+      <button type="button" id="downloadHtmlBtn" class="htmlDownload" title="Stáhnout tuto aplikaci jako samostatný HTML soubor">⬇️ Stáhnout HTML</button>
     </div>
 
     <div class="card" style="margin-bottom:12px">
@@ -286,12 +290,26 @@ function runConvert(){
   out.textContent = result;
 }
 
+function downloadCurrentHtml(){
+  const html = '<!doctype html>\n' + document.documentElement.outerHTML;
+  const blob = new Blob([html], {type:'text/html;charset=utf-8'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'converter.html';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url), 0);
+}
+
 $('#btnConvert').onclick = runConvert;
 $('#btnAuto').onclick = ()=>{ forceMode='auto'; runConvert(); };
 $('#btnForceCP').onclick = ()=>{ forceMode='cp2ug'; runConvert(); };
 $('#btnForceUG').onclick = ()=>{ forceMode='ug2cp'; runConvert(); };
 $('#btnSwap').onclick = ()=>{ const t=out.textContent; out.textContent=''; inp.value=t; runConvert(); };
 $('#btnCopy').onclick = async ()=>{ await navigator.clipboard.writeText(out.textContent||''); };
+$('#downloadHtmlBtn').onclick = downloadCurrentHtml;
 
 inp.addEventListener('input', runConvert);
 thr.addEventListener('change', runConvert);
